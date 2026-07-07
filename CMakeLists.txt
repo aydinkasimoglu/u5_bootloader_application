@@ -28,7 +28,7 @@ project(${CMAKE_PROJECT_NAME})
 message("Build type: " ${CMAKE_BUILD_TYPE})
 
 get_filename_component(TOOLCHAIN_BIN_DIR "${CMAKE_C_COMPILER}" DIRECTORY)
-find_program(CMAKE_OBJCOPY
+find_program(STM32_OBJCOPY
     NAMES starm-objcopy arm-none-eabi-objcopy
     HINTS "${TOOLCHAIN_BIN_DIR}"
     REQUIRED)
@@ -82,14 +82,12 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 )
 
 add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
-    COMMAND ${CMAKE_OBJCOPY} -O ihex u5_application.elf u5_application.hex
-    COMMAND ${CMAKE_OBJCOPY} -O binary --gap-fill 0xFF u5_application.elf u5_application.bin
-    COMMAND ${CMAKE_OBJCOPY} -O binary --remove-section=.header u5_application.elf u5_application_payload.bin
+    COMMAND ${STM32_OBJCOPY} -O ihex u5_application.elf u5_application.hex
+    COMMAND ${STM32_OBJCOPY} -O binary --gap-fill 0xFF u5_application.elf u5_application.bin
+    COMMAND ${STM32_OBJCOPY} -O binary --remove-section=.header u5_application.elf u5_application_payload.bin
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/scripts/crc32_calculator.py" u5_application_payload.bin
-    COMMAND ${Python3_EXECUTABLE}
-            "${CMAKE_SOURCE_DIR}/scripts/app_final.py"
+    COMMAND ${CMAKE_COMMAND} -E copy
             "${CMAKE_CURRENT_BINARY_DIR}/u5_application_payload.bin"
             "${CMAKE_CURRENT_BINARY_DIR}/ota_image.bin"
-            --version ${OTA_IMAGE_VERSION}
     COMMENT "Generating flashable and OTA image files for the application payload"
 )

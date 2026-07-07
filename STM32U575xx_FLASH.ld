@@ -46,8 +46,10 @@ MEMORY
   APP_HEADER (rx) : ORIGIN = 0x08008000, LENGTH = 8K
   ROM	(rx)	      : ORIGIN = 0x0800A000, LENGTH = 984K /* 1024K - 32K - 8K */ 
 
-  /* Bank 2: OTA/Download Slot (1024K total) */
-  OTA_BANK (rx)   : ORIGIN = 0x08100000, LENGTH = 1024K
+  OTA_HEADER (rx) : ORIGIN = 0x08100000, LENGTH = 8K
+
+  /* Bank 2: OTA/Download Slot */
+  OTA_BANK (rx)   : ORIGIN = 0x08102000, LENGTH = 1016K
 
   SRAM4	(xrw)	: ORIGIN = 0x28000000,	LENGTH = 16K
 }

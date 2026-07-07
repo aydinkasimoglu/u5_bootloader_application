@@ -9,16 +9,11 @@ import zlib
 import os
 
 def calculate_crc32(filename):
-    """Calculate CRC32 of a binary file, padded to match STM32 Flash."""
+    """Calculate CRC32 of the exact binary payload bytes."""
     try:
         with open(filename, 'rb') as f:
             data = f.read()
 
-        # STM32 writes in 16-byte Quad-Words. Pad remainder with 0xFF.
-        padding_length = (16 - (len(data) % 16)) % 16
-        data += b'\xFF' * padding_length
-
-        # Calculate standard zlib CRC32 over the padded data
         crc = zlib.crc32(data)
         return crc & 0xffffffff
     except Exception as e:

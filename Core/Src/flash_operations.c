@@ -1,14 +1,30 @@
 #include "flash_operations.h"
 
 #include <stdalign.h>
-#include <string.h>
 
 #include "flash_layout.h"
 
-#define APP_HEADER_WORD_COUNT ((uint32_t)(sizeof(app_header_t) / sizeof(uint32_t)))
-#define FLASH_QUADWORD_WORD_COUNT 4U
-#define APP_HEADER_PROGRAM_WORD_COUNT \
-    ((((APP_HEADER_WORD_COUNT) + FLASH_QUADWORD_WORD_COUNT - 1U) / FLASH_QUADWORD_WORD_COUNT) * FLASH_QUADWORD_WORD_COUNT)
+#define FLASH_ERASE_NO_ERROR        (0xFFFFFFFFU)
+#define FLASH_QUADWORD_BYTES        (16U)
+#define FLASH_BURST_BYTES           (128U)
+#define FLASH_QUADWORD_WORD_COUNT   (4U)
+#define FLASH_BURST_WORD_COUNT      (32U)
+
+static void Flash_FillBytes(uint8_t *const dst, const uint8_t value, const uint32_t count)
+{
+    for (uint32_t i = 0U; i < count; ++i)
+    {
+        dst[i] = value;
+    }
+}
+
+static void Flash_CopyBytes(uint8_t *const dst, const uint8_t *const src, const uint32_t count)
+{
+    for (uint32_t i = 0U; i < count; ++i)
+    {
+        dst[i] = src[i];
+    }
+}
 
 static uint32_t Flash_GetBank(uint32_t address)
 {
@@ -32,40 +48,77 @@ static uint32_t Flash_GetPage(uint32_t address)
     return (address - bank_base) / FLASH_PAGE_SIZE;
 }
 
-void AppHeader_Read(app_header_t *header)
+static HAL_StatusTypeDef Flash_ErasePages(uint32_t address, uint32_t count)
 {
-    *header = *(const app_header_t *)APP_HEADER_ADDR;
-}
-
-void AppHeader_Erase(void)
-{
-    FLASH_EraseInitTypeDef erase;
-    uint32_t error;
-
-    erase.TypeErase = FLASH_TYPEERASE_PAGES;
-    erase.Banks     = Flash_GetBank(APP_HEADER_ADDR);
-    erase.Page      = Flash_GetPage(APP_HEADER_ADDR);
-    erase.NbPages   = 1U;
-
-    HAL_FLASHEx_Erase(&erase, &error);
-}
-
-void AppHeader_Write(const app_header_t *header)
-{
-    uint32_t program_words[APP_HEADER_PROGRAM_WORD_COUNT];
-
-    memset(program_words, 0xFF, sizeof(program_words));
-    memcpy(program_words, header, sizeof(*header));
-
-    for (uint32_t i = 0U; i < APP_HEADER_PROGRAM_WORD_COUNT; i += FLASH_QUADWORD_WORD_COUNT)
+    if (count == 0U)
     {
-        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_QUADWORD,
-                              APP_HEADER_ADDR + (i * sizeof(uint32_t)),
-                              (uint32_t)(uintptr_t)&program_words[i]) != HAL_OK)
+        return HAL_ERROR;
+    }
+
+    FLASH_EraseInitTypeDef erase = {0};
+    erase.TypeErase = FLASH_TYPEERASE_PAGES;
+    erase.Banks     = Flash_GetBank(address);
+    erase.Page      = Flash_GetPage(address);
+    erase.NbPages   = count;
+
+    uint32_t page_error = FLASH_ERASE_NO_ERROR;
+    const HAL_StatusTypeDef status = HAL_FLASHEx_Erase(&erase, &page_error);
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    return (page_error == FLASH_ERASE_NO_ERROR) ? HAL_OK : HAL_ERROR;
+}
+
+static HAL_StatusTypeDef Flash_ProgramHeaderAt(uint32_t address, const app_header_t *header)
+{
+    if (header == NULL)
+    {
+        return HAL_ERROR;
+    }
+
+    alignas(16) uint8_t quad_word[FLASH_QUADWORD_BYTES];
+    const uint8_t *src = (const uint8_t *)header;
+
+    for (uint32_t offset = 0U; offset < sizeof(*header); offset += FLASH_QUADWORD_BYTES)
+    {
+        const uint32_t remaining = (uint32_t)sizeof(*header) - offset;
+        const uint32_t bytes_to_copy = (remaining < FLASH_QUADWORD_BYTES) ? remaining : FLASH_QUADWORD_BYTES;
+
+        Flash_FillBytes(quad_word, 0xFFU, sizeof(quad_word));
+        Flash_CopyBytes(quad_word, src + offset, bytes_to_copy);
+
+        const HAL_StatusTypeDef status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_QUADWORD,
+                                                           address + offset,
+                                                           (uint32_t)(uintptr_t)quad_word);
+        if (status != HAL_OK)
         {
-            break;
+            return status;
         }
     }
+
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef OTA_Write_Header(const app_header_t *header)
+{
+    HAL_StatusTypeDef status = HAL_FLASH_Unlock();
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
+
+    status = Flash_ErasePages(OTA_HEADER_ADDR, 1U);
+    if (status == HAL_OK)
+    {
+        status = Flash_ProgramHeaderAt(OTA_HEADER_ADDR, header);
+    }
+
+    (void)HAL_FLASH_Lock();
+    return status;
 }
 
 /* -------------------------------------------------------------------------
@@ -73,75 +126,89 @@ void AppHeader_Write(const app_header_t *header)
  * ------------------------------------------------------------------------- */
 HAL_StatusTypeDef OTA_Erase_Bank2(const uint32_t file_size)
 {
-    HAL_FLASH_Unlock();
+    if (file_size == 0U || file_size > APP_MAX_SIZE)
+    {
+        return HAL_ERROR;
+    }
+
+    HAL_StatusTypeDef status = HAL_FLASH_Unlock();
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
     __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
 
-    // Using your existing FLASH_PAGE_SIZE macro from flash_layout.h
-    const uint32_t pages_to_erase = (file_size + FLASH_PAGE_SIZE - 1) / FLASH_PAGE_SIZE;
-    uint32_t page_error = 0;
+    const uint32_t image_pages = (file_size + FLASH_PAGE_SIZE - 1U) / FLASH_PAGE_SIZE;
+    status = Flash_ErasePages(OTA_HEADER_ADDR, image_pages + 1U);
 
-    FLASH_EraseInitTypeDef EraseInitStruct = {0};
-    EraseInitStruct.TypeErase = FLASH_TYPEERASE_PAGES;
-    EraseInitStruct.Banks     = FLASH_BANK_2;
-    EraseInitStruct.Page      = 0; // Bank 2 starts at Page 0 internally
-    EraseInitStruct.NbPages   = pages_to_erase;
-
-    HAL_StatusTypeDef status = HAL_FLASHEx_Erase(&EraseInitStruct, &page_error);
-    
-    HAL_FLASH_Lock();
+    (void)HAL_FLASH_Lock();
     return status;
 }
 
-HAL_StatusTypeDef OTA_Write_Chunk(const uint32_t offset, uint8_t *data, const uint16_t length)
+HAL_StatusTypeDef OTA_Write_Chunk(const uint32_t offset, const uint8_t *data, const uint16_t length)
 {
-    HAL_FLASH_Unlock();
-    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
-
-    const uint32_t write_addr = OTA_BANK_START_ADDR + offset;
-    HAL_StatusTypeDef status = HAL_OK;
-    uint16_t bytes_written = 0;
-
-    alignas(16) uint32_t burst_buffer[32];
-
-    // 1. FAST BURST WRITE (128 Bytes at a time)
-    while ((length - bytes_written) >= 128)
+    if ((data == NULL) || (length == 0U) || (offset > APP_MAX_SIZE) || (length > (APP_MAX_SIZE - offset)))
     {
-        // Copy the unaligned SPI payload data into our perfectly aligned buffer
-        memcpy(burst_buffer, data + bytes_written, 128);
-
-        // Safely pass the aligned buffer to the Flash Controller
-        status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_BURST, 
-                                   write_addr + bytes_written, 
-                                   (uint32_t)burst_buffer);
-
-        if (status != HAL_OK) {
-            HAL_FLASH_Lock();
-            return status;
-        }
-        bytes_written += 128;
+        return HAL_ERROR;
     }
 
-    // 2. LEFTOVER QUAD-WORD WRITE (16 Bytes at a time)
+    if ((offset & (FLASH_QUADWORD_BYTES - 1U)) != 0U)
+    {
+        return HAL_ERROR;
+    }
+
+    HAL_StatusTypeDef status = HAL_FLASH_Unlock();
+    if (status != HAL_OK)
+    {
+        return status;
+    }
+
+    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
+
+    const uint32_t write_addr = OTA_IMAGE_START_ADDR + offset;
+    uint16_t bytes_written = 0;
+
+    alignas(16) uint32_t burst_buffer[FLASH_BURST_WORD_COUNT];
+
+    while ((length - bytes_written) >= FLASH_BURST_BYTES)
+    {
+        Flash_CopyBytes((uint8_t *)burst_buffer, data + bytes_written, FLASH_BURST_BYTES);
+
+        status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_BURST, 
+                                   write_addr + bytes_written, 
+                                   (uint32_t)(uintptr_t)burst_buffer);
+
+        if (status != HAL_OK) {
+            (void)HAL_FLASH_Lock();
+            return status;
+        }
+        bytes_written += FLASH_BURST_BYTES;
+    }
+
     const uint16_t remaining_bytes = length - bytes_written;
     if (remaining_bytes > 0)
     {
-        const uint16_t padded_length = (remaining_bytes + 15) & ~15;
+        const uint16_t padded_length = (remaining_bytes + (FLASH_QUADWORD_BYTES - 1U)) &
+                                       ~(FLASH_QUADWORD_BYTES - 1U);
         
-        alignas(16) uint8_t quad_word[16];
+        alignas(16) uint8_t quad_word[FLASH_QUADWORD_BYTES];
 
-        for (uint16_t i = 0; i < padded_length; i += 16)
+        for (uint16_t i = 0; i < padded_length; i += FLASH_QUADWORD_BYTES)
         {
-            memset(quad_word, 0xFF, 16);
-            const uint16_t bytes_to_copy = ((remaining_bytes - i) < 16) ? (remaining_bytes - i) : 16;
-            memcpy(quad_word, data + bytes_written + i, bytes_to_copy);
+            const uint16_t remaining = remaining_bytes - i;
+            const uint16_t bytes_to_copy = (remaining < FLASH_QUADWORD_BYTES) ? remaining : FLASH_QUADWORD_BYTES;
+
+            Flash_FillBytes(quad_word, 0xFFU, sizeof(quad_word));
+            Flash_CopyBytes(quad_word, data + bytes_written + i, bytes_to_copy);
 
             status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_QUADWORD, 
                                        write_addr + bytes_written + i, 
-                                       (uint32_t)quad_word);
+                                       (uint32_t)(uintptr_t)quad_word);
             if (status != HAL_OK) break;
         }
     }
 
-    HAL_FLASH_Lock();
+    (void)HAL_FLASH_Lock();
     return status;
 }

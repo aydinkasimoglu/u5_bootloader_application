@@ -24,7 +24,6 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
-#include <string.h>
 
 #include "app_header.h"
 #include "app_ota.h"
@@ -70,10 +69,10 @@ UART_HandleTypeDef huart2;
 /* USER CODE BEGIN PV */
 __attribute__((section(".header"))) const app_header_t app_header =
 {
-  .ota_flag = 0,
-  .magic    = 0xABCDEFAB,
-  .size     = 37744,
-  .crc      = 0x686B3E6A,
+  .ota_flag = OTA_FLAG_IDLE,
+  .magic    = APP_HEADER_MAGIC,
+  .size     = 38072,
+  .crc      = 0xFA1C984F,
   .version  = APP_VERSION(1, 0, 0),
 };
 
@@ -154,7 +153,8 @@ void _debug_print(const char *fmt, ...)
 
   if (len > 0)
   {
-    HAL_UART_Transmit(&huart2, (const uint8_t *)buf, (uint16_t)len, HAL_MAX_DELAY);
+    const size_t tx_len = ((size_t)len < sizeof(buf)) ? (size_t)len : (sizeof(buf) - 1U);
+    HAL_UART_Transmit(&huart2, (const uint8_t *)buf, (uint16_t)tx_len, HAL_MAX_DELAY);
   }
 }
 #endif
@@ -182,13 +182,11 @@ static void configure_crc32_zlib(void)
   }
 }
 
-static uint32_t ota_crc32_padded_flash(uint32_t address, uint32_t size)
+static uint32_t ota_crc32_flash(uint32_t address, uint32_t size)
 {
-  const uint32_t padded_size = (size + (OTA_QUAD_WORD_SIZE - 1U)) & ~(OTA_QUAD_WORD_SIZE - 1U);
-
   configure_crc32_zlib();
 
-  uint32_t crc = HAL_CRC_Calculate(&hcrc, (uint32_t *)address, padded_size);
+  uint32_t crc = HAL_CRC_Calculate(&hcrc, (uint32_t *)address, size);
   crc ^= 0xFFFFFFFFU;
 
   return crc;
@@ -593,7 +591,7 @@ int main(void)
           break;
         }
 
-        const uint32_t calc_crc = ota_crc32_padded_flash(OTA_BANK_START_ADDR, ota_total_size);
+        const uint32_t calc_crc = ota_crc32_flash(OTA_IMAGE_START_ADDR, ota_total_size);
 
         debug_print("[MASTER][CRC] calculated=0x%08lX expected=0x%08lX\r\n",
                     (unsigned long)calc_crc,

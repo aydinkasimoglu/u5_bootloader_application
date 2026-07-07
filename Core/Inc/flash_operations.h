@@ -8,15 +8,11 @@
 #include "main.h"
 
 /* --- Header Operations --- */
-void AppHeader_Read(app_header_t *header);
-
-void AppHeader_Erase(void);
-
-void AppHeader_Write(const app_header_t *header);
+HAL_StatusTypeDef OTA_Write_Header(const app_header_t *header);
 
 /* --- OTA Flash Operations --- */
 HAL_StatusTypeDef OTA_Erase_Bank2(uint32_t file_size);
 
-HAL_StatusTypeDef OTA_Write_Chunk(uint32_t offset, uint8_t *data, uint16_t length);
+HAL_StatusTypeDef OTA_Write_Chunk(uint32_t offset, const uint8_t *data, uint16_t length);
 
 #endif /* FLASH_OPERATIONS_H */

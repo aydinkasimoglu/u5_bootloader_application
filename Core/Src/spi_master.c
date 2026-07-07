@@ -21,7 +21,6 @@
 #include "spi_master.h"
 
 #include <stdio.h>
-#include <string.h>
 
 #include "main.h"       /* hcrc, hspi1, CS_LOW(), CS_HIGH(), SPI_TIMEOUT */
 
@@ -56,6 +55,22 @@ static volatile uint8_t    s_dma_txrx_complete = 0;
 static uint32_t    s_state_timeout    = 0U;
 static uint16_t    s_current_wire_len = 0;
 static SpiStatus_t s_final_status     = SPI_OK;
+
+static void bytes_fill(uint8_t *const dst, const uint8_t value, const uint32_t length)
+{
+    for (uint32_t i = 0U; i < length; ++i)
+    {
+        dst[i] = value;
+    }
+}
+
+static void bytes_copy(uint8_t *const dst, const uint8_t *const src, const uint32_t length)
+{
+    for (uint32_t i = 0U; i < length; ++i)
+    {
+        dst[i] = src[i];
+    }
+}
 
 void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *hspi) {
     if (hspi->Instance == SPI1) {
@@ -113,7 +128,7 @@ static uint16_t build_request(uint8_t        opcode,
     f->length = payload_len;
 
     if (payload_len > 0 && payload != NULL) {
-        memcpy(f->payload, payload, payload_len);
+        bytes_copy(f->payload, payload, payload_len);
     }
 
     uint16_t crc = crc16_ccitt(s_tx_buf, FRAME_HEADER_SIZE + payload_len);
@@ -170,7 +185,7 @@ SpiStatus_t spi_master_submit(uint8_t opcode, const uint8_t *tx_payload, uint16_
     }
 
     build_nop_frame();
-    memset(s_tx_buf, 0, sizeof(s_tx_buf));
+    bytes_fill(s_tx_buf, 0U, sizeof(s_tx_buf));
     
     s_current_wire_len = build_request(opcode, tx_payload, tx_len);
     s_state_timeout = HAL_GetTick(); // Start timer
@@ -240,7 +255,7 @@ void spi_master_tick(void) {
             if (HAL_GPIO_ReadPin(PICO_READY_GPIO_Port, PICO_READY_Pin) == GPIO_PIN_SET)
             {
                 // Pico loaded response. Pull CS low and start Phase 2 NOP DMA.
-                memset(s_rx_buf, 0, sizeof(s_rx_buf));
+                bytes_fill(s_rx_buf, 0U, sizeof(s_rx_buf));
                 CS_LOW();
                 s_dma_txrx_complete = 0;
                 if (HAL_SPI_TransmitReceive_DMA(&hspi1, s_nop_tx_buf, s_rx_buf, FRAME_MAX_WIRE_BYTES) != HAL_OK)
@@ -299,7 +314,7 @@ SpiStatus_t spi_master_get_result(SpiResponse_t *rsp) {
             rsp->opcode = s_rx_buf[1];
             rsp->length = pay_len;
             if (pay_len > 0U) {
-                memcpy(rsp->payload, s_rx_buf + FRAME_HEADER_SIZE, pay_len);
+                bytes_copy(rsp->payload, s_rx_buf + FRAME_HEADER_SIZE, pay_len);
             }
         }
         s_spi_state = SPI_STATE_IDLE; // Reset FSM for next transaction

@@ -21,10 +21,10 @@
 
 /* SRAM Boundaries (Used for Stack Pointer Validation) */
 #define SRAM_CONTIGUOUS_BASE    (0x20000000U)  /* Start of SRAM1 */
-#define SRAM_CONTIGUOUS_END     (0x200BFFFFU)  /* End of SRAM3 (768 KB total contiguous) */
+#define SRAM_CONTIGUOUS_END     (0x200C0000U)  /* End of SRAM3 + 1 (768 KB total) */
 
 #define SRAM4_BASE_ADDR         (0x28000000U)  /* Start of SRAM4 (Isolated 16 KB block) */
-#define SRAM4_END_ADDR          (0x28003FFFU)  /* End of SRAM4 */
+#define SRAM4_END_ADDR          (0x28004000U)  /* End of SRAM4 + 1 (16 KB total) */
 
 /** 
  * @brief Start address of the Bootloader.
@@ -49,6 +49,12 @@
  * @note  Mapped perfectly to the start of Flash Bank 2 for Read-While-Write operations.
  */
 #define OTA_BANK_START_ADDR     (0x08100000U)  /* 1 MB offset (Bank 2 Start) */
+
+#define OTA_HEADER_ADDR         (OTA_BANK_START_ADDR)
+
+#define OTA_HEADER_SIZE         (0x00002000U)  /* One 8 KB flash page */
+
+#define OTA_IMAGE_START_ADDR    (OTA_BANK_START_ADDR + OTA_HEADER_SIZE)
 
 /** 
  * @brief Maximum permitted size of the application firmware.

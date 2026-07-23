@@ -70,6 +70,13 @@ typedef enum SpiState
     SPI_STATE_ERROR
 } SpiState_t;
 
+typedef struct SpiResponseView
+{
+    uint8_t opcode;
+    uint16_t length;
+    const uint8_t *payload;
+} SpiResponseView_t;
+
 /* -------------------------------------------------------------------------
  * Public API
  * ---------------------------------------------------------------------- */
@@ -85,5 +92,7 @@ SpiStatus_t spi_master_submit(uint8_t opcode, const uint8_t *tx_payload, uint16_
 void spi_master_tick(void);
 
 SpiStatus_t spi_master_get_result(SpiResponse_t *rsp);
+
+SpiStatus_t spi_master_get_result_view(SpiResponseView_t *rsp);
 
 #endif /* SPI_MASTER_H */

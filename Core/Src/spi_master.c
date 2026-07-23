@@ -56,14 +56,6 @@ static uint32_t    s_state_timeout    = 0U;
 static uint16_t    s_current_wire_len = 0;
 static SpiStatus_t s_final_status     = SPI_OK;
 
-static void bytes_fill(uint8_t *const dst, const uint8_t value, const uint32_t length)
-{
-    for (uint32_t i = 0U; i < length; ++i)
-    {
-        dst[i] = value;
-    }
-}
-
 static void bytes_copy(uint8_t *const dst, const uint8_t *const src, const uint32_t length)
 {
     for (uint32_t i = 0U; i < length; ++i)
@@ -185,7 +177,6 @@ SpiStatus_t spi_master_submit(uint8_t opcode, const uint8_t *tx_payload, uint16_
     }
 
     build_nop_frame();
-    bytes_fill(s_tx_buf, 0U, sizeof(s_tx_buf));
     
     s_current_wire_len = build_request(opcode, tx_payload, tx_len);
     s_state_timeout = HAL_GetTick(); // Start timer
@@ -204,7 +195,7 @@ void spi_master_tick(void) {
             break;
 
         case SPI_STATE_WAIT_READY_PHASE1:
-            if (HAL_GPIO_ReadPin(PICO_READY_GPIO_Port, PICO_READY_Pin) == GPIO_PIN_SET)
+            if (PICO_READY_IS_HIGH())
             {
                 // Pico is ready. Pull CS low and start DMA transmission.
                 CS_LOW();
@@ -255,7 +246,6 @@ void spi_master_tick(void) {
             if (HAL_GPIO_ReadPin(PICO_READY_GPIO_Port, PICO_READY_Pin) == GPIO_PIN_SET)
             {
                 // Pico loaded response. Pull CS low and start Phase 2 NOP DMA.
-                bytes_fill(s_rx_buf, 0U, sizeof(s_rx_buf));
                 CS_LOW();
                 s_dma_txrx_complete = 0;
                 if (HAL_SPI_TransmitReceive_DMA(&hspi1, s_nop_tx_buf, s_rx_buf, FRAME_MAX_WIRE_BYTES) != HAL_OK)
@@ -327,6 +317,34 @@ SpiStatus_t spi_master_get_result(SpiResponse_t *rsp) {
     
     // If it's none of the above, it's still running in the background
     return SPI_BUSY; 
+}
+
+SpiStatus_t spi_master_get_result_view(SpiResponseView_t *rsp)
+{
+    if (s_spi_state == SPI_STATE_IDLE) {
+        return SPI_OK;
+    }
+
+    if (s_spi_state == SPI_STATE_DONE) {
+        if (rsp != NULL) {
+            const uint16_t pay_len =
+                (uint16_t)s_rx_buf[2] | ((uint16_t)s_rx_buf[3] << 8);
+
+            rsp->opcode = s_rx_buf[1];
+            rsp->length = pay_len;
+            rsp->payload = (pay_len > 0U) ? &s_rx_buf[FRAME_HEADER_SIZE] : NULL;
+        }
+
+        s_spi_state = SPI_STATE_IDLE;
+        return SPI_OK;
+    }
+
+    if (s_spi_state == SPI_STATE_ERROR) {
+        s_spi_state = SPI_STATE_IDLE;
+        return s_final_status;
+    }
+
+    return SPI_BUSY;
 }
 
 const char *spi_master_status_str(SpiStatus_t status)

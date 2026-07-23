@@ -48,8 +48,9 @@ extern SPI_HandleTypeDef hspi1;
 
 /* Exported macro ------------------------------------------------------------*/
 /* USER CODE BEGIN EM */
-#define CS_LOW()   HAL_GPIO_WritePin(SPI_CS_GPIO_Port, SPI_CS_Pin, GPIO_PIN_RESET)
-#define CS_HIGH()  HAL_GPIO_WritePin(SPI_CS_GPIO_Port, SPI_CS_Pin, GPIO_PIN_SET)
+#define CS_LOW()   (SPI_CS_GPIO_Port->BSRR = ((uint32_t)SPI_CS_Pin << 16U))
+#define CS_HIGH()  (SPI_CS_GPIO_Port->BSRR = SPI_CS_Pin)
+#define PICO_READY_IS_HIGH() ((PICO_READY_GPIO_Port->IDR & PICO_READY_Pin) != 0U)
 /* USER CODE END EM */
 
 /* Exported functions prototypes ---------------------------------------------*/
